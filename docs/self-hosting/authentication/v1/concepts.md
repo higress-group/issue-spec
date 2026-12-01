@@ -30,8 +30,14 @@ identity signs directly into its local account. The server identifies each
 external account by provider UUID, issuer and subject.
 
 Open **Account → Login methods** to add a provider or remove an identity after
-verifying a remaining login method. If a first sign-in already created an unused
-account, sign into that account and select **Move this login to an existing
+verifying a remaining login method. After removal, other browser sessions
+end and the confirming browser receives a new session. When you remove your
+primary identity, the verified identity you keep supplies your profile name,
+email and avatar. Your chosen nickname and notification email stay with your
+account.
+
+If a first sign-in already created an unused account, sign into that account
+and select **Move this login to an existing
 account**. Verify both providers and confirm the destination login. A successful
 move retains the destination's user ID, history and permissions, disables the
 empty source account and revokes its sessions. A source with roles, credentials,
