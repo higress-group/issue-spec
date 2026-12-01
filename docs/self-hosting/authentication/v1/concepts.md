@@ -21,6 +21,22 @@ and avatar are profile attributes and may change. A provider UUID must remain
 stable across restarts and secret rotation; changing it creates a different
 identity namespace.
 
+## Multiple login methods
+
+With one configured provider, a verified first sign-in creates the local account.
+With two or more providers, a new identity can create an account or verify an
+existing login method and confirm the account to link. An already-linked
+identity signs directly into its local account. The server identifies each
+external account by provider UUID, issuer and subject.
+
+Open **Account → Login methods** to add a provider or remove an identity after
+verifying a remaining login method. If a first sign-in already created an unused
+account, sign into that account and select **Move this login to an existing
+account**. Verify both providers and confirm the destination login. A successful
+move retains the destination's user ID, history and permissions, disables the
+empty source account and revokes its sessions. A source with roles, credentials,
+profile setup or business records cannot be moved through this flow.
+
 ## Boundaries
 
 - `AUTH_PROVIDERS_FILE` is configuration and contains secrets. It is not a user

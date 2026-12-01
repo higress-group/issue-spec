@@ -87,26 +87,30 @@ func (s *Service) CreateInTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID, u
 func (s *Service) Replace(ctx context.Context, priorToken string, userID uuid.UUID, userAgent, remoteAddress string) (Created, error) {
 	var created Created
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		if prefix, prefixErr := serverauth.TokenPrefix(priorToken, "sess"); prefixErr == nil {
-			var priorID uuid.UUID
-			var digest []byte
-			err := tx.QueryRow(ctx, `SELECT id, token_hash FROM sessions
-				WHERE token_prefix = $1 AND revoked_at IS NULL FOR UPDATE`, prefix).Scan(&priorID, &digest)
-			switch {
-			case errors.Is(err, pgx.ErrNoRows):
-			case err != nil:
-				return err
-			case serverauth.EqualDigest(digest, s.secrets.Digest("session-token", priorToken)):
-				if _, err := tx.Exec(ctx, `UPDATE sessions SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL`, priorID, s.now()); err != nil {
-					return err
-				}
-			}
-		}
 		var err error
-		created, err = s.create(ctx, tx, userID, userAgent, remoteAddress, time.Time{})
+		created, err = s.ReplaceInTx(ctx, tx, priorToken, userID, userAgent, remoteAddress)
 		return err
 	})
 	return created, err
+}
+
+func (s *Service) ReplaceInTx(ctx context.Context, tx pgx.Tx, priorToken string, userID uuid.UUID, userAgent, remoteAddress string) (Created, error) {
+	if prefix, prefixErr := serverauth.TokenPrefix(priorToken, "sess"); prefixErr == nil {
+		var priorID uuid.UUID
+		var digest []byte
+		err := tx.QueryRow(ctx, `SELECT id, token_hash FROM sessions
+				WHERE token_prefix = $1 AND revoked_at IS NULL FOR UPDATE`, prefix).Scan(&priorID, &digest)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+		case err != nil:
+			return Created{}, err
+		case serverauth.EqualDigest(digest, s.secrets.Digest("session-token", priorToken)):
+			if _, err := tx.Exec(ctx, `UPDATE sessions SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL`, priorID, s.now()); err != nil {
+				return Created{}, err
+			}
+		}
+	}
+	return s.create(ctx, tx, userID, userAgent, remoteAddress, time.Time{})
 }
 
 type queryExecer interface {

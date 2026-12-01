@@ -109,12 +109,47 @@ func (s *IdentityService) Provider(ctx context.Context, id uuid.UUID) (Provider,
 // ResolveOrProvision keys identity exclusively by provider, issuer and subject.
 // Email is intentionally display metadata and never participates in merging.
 func (s *IdentityService) ResolveOrProvision(ctx context.Context, provider Provider, ext ExternalIdentity) (User, error) {
-	if s == nil || s.pool == nil || provider.ID == uuid.Nil || !provider.Enabled ||
-		strings.TrimSpace(ext.Issuer) == "" || strings.TrimSpace(ext.Subject) == "" {
+	return s.ResolveLogin(ctx, provider, ext, true, nil)
+}
+
+type resolveMode int
+
+const (
+	provisionIfMissing resolveMode = iota
+	existingOnly
+	createOnly
+)
+
+// ResolveLogin holds the verified identity and its owner until the session is
+// issued. Unlink can then revoke every session issued before the identity moved.
+func (s *IdentityService) ResolveLogin(ctx context.Context, provider Provider, ext ExternalIdentity, provision bool, issue func(pgx.Tx, User) error) (User, error) {
+	if s == nil || s.pool == nil {
 		return User{}, ErrInvalidCredential
 	}
+	mode := existingOnly
+	if provision {
+		mode = provisionIfMissing
+	}
+	var user User
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		if err := s.resolveInTx(ctx, tx, provider, ext, mode, &user); err != nil {
+			return err
+		}
+		if issue != nil {
+			return issue(tx, user)
+		}
+		return nil
+	})
+	return user, err
+}
+
+func (s *IdentityService) resolveInTx(ctx context.Context, tx pgx.Tx, provider Provider, ext ExternalIdentity, mode resolveMode, user *User) error {
+	if s == nil || s.pool == nil || provider.ID == uuid.Nil || !provider.Enabled ||
+		strings.TrimSpace(ext.Issuer) == "" || strings.TrimSpace(ext.Subject) == "" {
+		return ErrInvalidCredential
+	}
 	if provider.Issuer != ext.Issuer {
-		return User{}, ErrInvalidCredential
+		return ErrInvalidCredential
 	}
 	if len(ext.Claims) == 0 {
 		ext.Claims = json.RawMessage(`{}`)
@@ -125,96 +160,98 @@ func (s *IdentityService) ResolveOrProvision(ctx context.Context, provider Provi
 	if ext.AvatarURL != "" {
 		avatarURL = &ext.AvatarURL
 	}
-	var user User
-	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
-		var identityID uuid.UUID
-		var profileIdentityID *uuid.UUID
-		var identityDisplayName string
-		var nickname *string
-		err := tx.QueryRow(ctx, `SELECT i.id, u.id, u.login, u.display_name, u.nickname,
+	var identityID uuid.UUID
+	var profileIdentityID *uuid.UUID
+	var identityDisplayName string
+	var nickname *string
+	err := tx.QueryRow(ctx, `SELECT i.id, u.id, u.login, u.display_name, u.nickname,
 			u.email, u.status, u.profile_identity_id
 			FROM identities i JOIN users u ON u.id = i.user_id
 			WHERE i.provider_id = $1 AND i.issuer = $2 AND i.subject = $3
 			FOR UPDATE OF i, u`, provider.ID, ext.Issuer, ext.Subject).
-			Scan(&identityID, &user.ID, &user.Login, &identityDisplayName, &nickname,
-				&user.Email, &user.Status, &profileIdentityID)
-		if err == nil {
-			if user.Status != "active" {
-				return ErrDisabledAccount
-			}
-			_, err = tx.Exec(ctx, `UPDATE identities SET claims = $2, avatar_url = $3, updated_at = $4,
+		Scan(&identityID, &user.ID, &user.Login, &identityDisplayName, &nickname,
+			&user.Email, &user.Status, &profileIdentityID)
+	if err == nil {
+		if mode == createOnly {
+			return ErrConflict
+		}
+		if user.Status != "active" {
+			return ErrDisabledAccount
+		}
+		_, err = tx.Exec(ctx, `UPDATE identities SET claims = $2, avatar_url = $3, updated_at = $4,
 				representation_version = representation_version + 1 WHERE provider_id = $1 AND issuer = $5 AND subject = $6`,
-				provider.ID, ext.Claims, avatarURL, s.now(), ext.Issuer, ext.Subject)
-			if err != nil {
-				return err
-			}
-			if profileIdentityID == nil {
-				if err := tx.QueryRow(ctx, `UPDATE users SET profile_identity_id = (
+			provider.ID, ext.Claims, avatarURL, s.now(), ext.Issuer, ext.Subject)
+		if err != nil {
+			return err
+		}
+		if profileIdentityID == nil {
+			if err := tx.QueryRow(ctx, `UPDATE users SET profile_identity_id = (
 					SELECT id FROM identities WHERE user_id = $1 ORDER BY created_at, id LIMIT 1)
 					WHERE id = $1 RETURNING profile_identity_id`, user.ID).Scan(&profileIdentityID); err != nil {
-					return err
-				}
+				return err
 			}
-			if profileIdentityID != nil && *profileIdentityID == identityID {
-				displayName := strings.TrimSpace(ext.DisplayName)
-				if displayName == "" {
-					displayName = identityDisplayName
-				}
-				if err := tx.QueryRow(ctx, `UPDATE users SET display_name=$2, email=$3,
+		}
+		if profileIdentityID != nil && *profileIdentityID == identityID {
+			displayName := strings.TrimSpace(ext.DisplayName)
+			if displayName == "" {
+				displayName = identityDisplayName
+			}
+			if err := tx.QueryRow(ctx, `UPDATE users SET display_name=$2, email=$3,
 					representation_version=representation_version+1, updated_at=$4 WHERE id=$1
 					RETURNING display_name,email`, user.ID, displayName, ext.Email, s.now()).Scan(&identityDisplayName, &user.Email); err != nil {
-					return err
-				}
+				return err
 			}
-			user.DisplayName = identityDisplayName
-			if nickname != nil {
-				user.DisplayName = *nickname
-			}
-			return nil
 		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return err
+		user.DisplayName = identityDisplayName
+		if nickname != nil {
+			user.DisplayName = *nickname
 		}
+		return nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
 
-		login := normalizedLogin(ext.Login)
-		var loginExists bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE login_key = lower($1))`, login).Scan(&loginExists); err != nil {
-			return err
-		}
-		if loginExists {
-			login = collisionLogin(login, ext.Issuer, ext.Subject)
-		}
-		displayName := strings.TrimSpace(ext.DisplayName)
+	if mode == existingOnly {
+		return ErrNotFound
+	}
+	base := normalizedLogin(ext.Login)
+	login := base
+	user.ID = uuid.New()
+	var displayName string
+	for attempt := 0; ; attempt++ {
+		displayName = strings.TrimSpace(ext.DisplayName)
 		if displayName == "" {
 			displayName = login
 		}
-		user.ID = uuid.New()
-		_, err = tx.Exec(ctx, `INSERT INTO users (id, login, display_name, email) VALUES ($1, $2, $3, $4)`,
+		tag, err := tx.Exec(ctx, `INSERT INTO users (id, login, display_name, email)
+			VALUES ($1, $2, $3, $4) ON CONFLICT (login_key) DO NOTHING`,
 			user.ID, login, displayName, ext.Email)
 		if err != nil {
 			return err
 		}
-		identityID = uuid.New()
-		_, err = tx.Exec(ctx, `INSERT INTO identities
+		if tag.RowsAffected() == 1 {
+			break
+		}
+		if attempt == 0 {
+			login = collisionLogin(base, ext.Issuer, ext.Subject)
+		} else {
+			login = collisionLogin(base, ext.Issuer, uuid.NewString())
+		}
+	}
+	identityID = uuid.New()
+	_, err = tx.Exec(ctx, `INSERT INTO identities
 			(id, user_id, provider_id, issuer, subject, identity_key, claims, avatar_url)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, identityID, user.ID, provider.ID,
-			ext.Issuer, ext.Subject, identityKey, ext.Claims, avatarURL)
-		if err != nil {
-			return err
-		}
-		if _, err = tx.Exec(ctx, `UPDATE users SET profile_identity_id=$2 WHERE id=$1`, user.ID, identityID); err != nil {
-			return err
-		}
-		user.Login, user.DisplayName, user.Email, user.Status = login, displayName, ext.Email, "active"
-		return nil
-	})
+		ext.Issuer, ext.Subject, identityKey, ext.Claims, avatarURL)
 	if err != nil {
-		if errors.Is(err, ErrDisabledAccount) {
-			return User{}, err
-		}
-		return User{}, fmt.Errorf("auth: resolve identity: %w", err)
+		return err
 	}
-	return user, nil
+	if _, err = tx.Exec(ctx, `UPDATE users SET profile_identity_id=$2 WHERE id=$1`, user.ID, identityID); err != nil {
+		return err
+	}
+	user.Login, user.DisplayName, user.Email, user.Status = login, displayName, ext.Email, "active"
+	return nil
 }
 
 func (s *IdentityService) PublicProfile(ctx context.Context, login string) (Profile, error) {
@@ -317,38 +354,42 @@ func (s *IdentityService) LinkIdentity(ctx context.Context, actorID, targetUserI
 		claims = json.RawMessage(`{}`)
 	}
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		var status string
-		if err := tx.QueryRow(ctx, `SELECT status FROM users WHERE id = $1 FOR UPDATE`, targetUserID).Scan(&status); err != nil {
-			return err
-		}
-		if status != "active" {
-			return ErrDisabledAccount
-		}
-		identityID := uuid.New()
-		avatar := NormalizeExternalAvatarURL(ext.AvatarURL)
-		var avatarURL *string
-		if avatar != "" {
-			avatarURL = &avatar
-		}
-		_, err := tx.Exec(ctx, `INSERT INTO identities
-			(id, user_id, provider_id, issuer, subject, identity_key, claims, avatar_url)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, identityID, targetUserID, provider.ID,
-			ext.Issuer, ext.Subject, provider.Kind+":"+ext.Issuer+":"+ext.Subject, claims, avatarURL)
-		if err != nil {
-			if isUniqueViolation(err) {
-				return ErrConflict
-			}
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE users SET profile_identity_id=$2 WHERE id=$1 AND profile_identity_id IS NULL`, targetUserID, identityID); err != nil {
-			return err
-		}
-		return insertAudit(ctx, tx, actorID, "user:"+actorID.String(), "identity.link", "identity", identityID, requestID, nil)
+		return linkInTx(ctx, tx, actorID, targetUserID, provider, ext, requestID, claims)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
 	return err
+}
+
+func linkInTx(ctx context.Context, tx pgx.Tx, actorID, targetUserID uuid.UUID, provider Provider, ext ExternalIdentity, requestID string, claims json.RawMessage) error {
+	var status string
+	if err := tx.QueryRow(ctx, `SELECT status FROM users WHERE id = $1 FOR UPDATE`, targetUserID).Scan(&status); err != nil {
+		return err
+	}
+	if status != "active" {
+		return ErrDisabledAccount
+	}
+	identityID := uuid.New()
+	avatar := NormalizeExternalAvatarURL(ext.AvatarURL)
+	var avatarURL *string
+	if avatar != "" {
+		avatarURL = &avatar
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO identities
+			(id, user_id, provider_id, issuer, subject, identity_key, claims, avatar_url)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, identityID, targetUserID, provider.ID,
+		ext.Issuer, ext.Subject, provider.Kind+":"+ext.Issuer+":"+ext.Subject, claims, avatarURL)
+	if err != nil {
+		if isUniqueViolation(err) {
+			return ErrConflict
+		}
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE users SET profile_identity_id=$2 WHERE id=$1 AND profile_identity_id IS NULL`, targetUserID, identityID); err != nil {
+		return err
+	}
+	return insertAudit(ctx, tx, actorID, "user:"+actorID.String(), "identity.link", "identity", identityID, requestID, nil)
 }
 
 func (s *IdentityService) DisableUser(ctx context.Context, actorID, userID uuid.UUID, requestID string) error {

@@ -74,7 +74,7 @@ func TestRunMigrationsConcurrentAndIdempotent(t *testing.T) {
 	}
 	// Keep the forward-only migration-set assertion synchronized with the
 	// latest embedded file.
-	if count != int(LatestSchemaVersion) || version != LatestSchemaVersion || name != "0019_activate_invited_memberships.sql" {
+	if count != int(LatestSchemaVersion) || version != LatestSchemaVersion || name != "0020_account_connections.sql" {
 		t.Fatalf("migration metadata = count %d, version %d, name %q", count, version, name)
 	}
 	identity := New(pool)
