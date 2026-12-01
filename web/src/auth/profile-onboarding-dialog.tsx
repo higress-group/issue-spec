@@ -1,3 +1,4 @@
+import { LoginMethodsLink } from "./login-methods";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MailCheck } from "lucide-react";
@@ -41,7 +42,7 @@ export function ProfileOnboardingDialog({ enabled }: { enabled: boolean }) {
       return;
     }
     if (event.key !== "Tab" || !dialog.current) return;
-    const focusable = [...dialog.current.querySelectorAll<HTMLElement>("input,button:not([disabled])")];
+    const focusable = [...dialog.current.querySelectorAll<HTMLElement>("input,a[href],button:not([disabled])")];
     if (focusable.length === 0) return;
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
@@ -68,6 +69,7 @@ export function ProfileOnboardingDialog({ enabled }: { enabled: boolean }) {
         </Field>
         <button className="button primary" type="submit" disabled={complete.isPending || !nameValue.trim() || !email.trim()} data-testid="onboarding-submit"><MailCheck size={17} />{complete.isPending ? t("onboarding.saving") : t("onboarding.continue")}</button>
       </form>
+      <LoginMethodsLink />
       {profile.error ? <ErrorNotice error={profile.error} /> : null}
       {complete.error ? <ErrorNotice error={complete.error} /> : null}
     </div>

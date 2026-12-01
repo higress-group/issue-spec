@@ -700,7 +700,7 @@
     ]
   },
   "index.html": {
-    "file": "assets/index-CtagW9Zh.js",
+    "file": "assets/index-BA95eerf.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
@@ -733,7 +733,7 @@
       "src/features/search/search-page.tsx"
     ],
     "css": [
-      "assets/index-DcLoOw8-.css"
+      "assets/index-DekayN6Y.css"
     ]
   },
   "node_modules/@mermaid-js/parser/dist/chunks/mermaid-parser.core/architecture-TIHT7OUA.mjs": {

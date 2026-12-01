@@ -25,6 +25,7 @@ import (
 	"github.com/higress-group/issue-spec/internal/server/auth/session"
 	"github.com/higress-group/issue-spec/internal/server/models"
 	mailservice "github.com/higress-group/issue-spec/internal/server/profilemail"
+	"github.com/jackc/pgx/v5"
 )
 
 type LoginAdapter interface {
@@ -110,6 +111,10 @@ func NewRouteSet(deps Dependencies) (routeset.RouteSet, error) {
 	protected := func(handler http.Handler) http.Handler { return adminapi.WithRequestID(nativeProtected(handler)) }
 	set := routeset.RouteSet{Name: "native-auth", Routes: []routeset.Route{
 		{Name: "native.auth.providers", Method: http.MethodGet, Pattern: "/api/v1/auth/providers", Handler: public(http.HandlerFunc(h.providers))},
+		{Name: "native.auth.connection.read", Method: "GET", Pattern: "/api/v1/account-connection", Handler: public(http.HandlerFunc(h.connection))},
+		{Name: "native.auth.connection.act", Method: "POST", Pattern: "/api/v1/account-connection", Handler: public(http.HandlerFunc(h.connection))},
+		{Name: "native.auth.methods.read", Method: "GET", Pattern: "/api/v1/login-methods", Handler: protected(http.HandlerFunc(h.methods))},
+		{Name: "native.auth.methods.start", Method: "POST", Pattern: "/api/v1/login-methods", Handler: protected(http.HandlerFunc(h.methods))},
 		{Name: "native.auth.login", Method: http.MethodGet, Pattern: "/api/v1/auth/{provider}/login", Handler: public(http.HandlerFunc(h.login))},
 		{Name: "native.auth.callback", Method: http.MethodGet, Pattern: "/api/v1/auth/{provider}/callback", Handler: public(http.HandlerFunc(h.callback))},
 		{Name: "native.auth.avatar", Method: http.MethodGet, Pattern: "/api/v1/avatars/{login}", Handler: public(http.HandlerFunc(h.avatar))},
@@ -228,22 +233,36 @@ func (h *handlers) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	provider, err := h.deps.Identity.Provider(r.Context(), adapter.ProviderID())
-	if err != nil || provider.Kind != adapter.Kind() {
+	if err != nil || !provider.Enabled || provider.Kind != adapter.Kind() || provider.Issuer != identity.Issuer || strings.TrimSpace(identity.Subject) == "" {
 		writeError(w, http.StatusUnauthorized, "Authentication failed")
 		return
 	}
-	user, err := h.deps.Identity.ResolveOrProvision(r.Context(), provider, identity)
-	if err != nil {
-		writeError(w, http.StatusUnauthorized, "Authentication failed")
+	if strings.HasPrefix(returnTo, connectionAttemptPrefix) {
+		h.proofCallback(w, r, strings.TrimPrefix(returnTo, connectionAttemptPrefix), provider, identity)
 		return
 	}
-	priorToken := ""
-	if existing, cookieErr := r.Cookie(h.deps.Sessions.CookieName()); cookieErr == nil {
-		priorToken = existing.Value
-	}
-	created, err := h.deps.Sessions.Replace(r.Context(), priorToken, user.ID, r.UserAgent(), remoteIP(r.RemoteAddr))
-	if err != nil {
+	var created session.Created
+	var sessionErr error
+	singleProvider := len(h.deps.Adapters) == 1
+	user, err := h.deps.Identity.ResolveLogin(ctx, provider, identity, singleProvider, func(tx pgx.Tx, user serverauth.User) error {
+		created, sessionErr = h.deps.Sessions.ReplaceInTx(ctx, tx, cookieValue(r, h.deps.Sessions.CookieName()), user.ID, r.UserAgent(), remoteIP(r.RemoteAddr))
+		return sessionErr
+	})
+	if sessionErr != nil {
 		writeError(w, http.StatusServiceUnavailable, "Authentication unavailable")
+		return
+	}
+	if !singleProvider && errors.Is(err, serverauth.ErrNotFound) {
+		f := serverauth.ConnectionFlow{Mode: "link", Stage: "choose", Source: connectionProof(provider, identity), ReturnTo: returnTo}
+		if err = h.beginFlow(w, r, &f); err != nil {
+			writeAuthError(w, err)
+			return
+		}
+		http.Redirect(w, r, h.canonicalWebOrigin+connectionPage, http.StatusFound)
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "Authentication failed")
 		return
 	}
 	http.SetCookie(w, h.deps.Sessions.Cookie(created.Token))
@@ -558,7 +577,7 @@ func writeAuthError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "Not Found")
 	case errors.Is(err, serverauth.ErrConflict):
 		writeError(w, http.StatusConflict, "Conflict")
-	case errors.Is(err, serverauth.ErrInsufficientScope), errors.Is(err, serverauth.ErrInvalidCredential), errors.Is(err, serverauth.ErrExpiredCredential):
+	case errors.Is(err, serverauth.ErrInvalidState), errors.Is(err, serverauth.ErrInsufficientScope), errors.Is(err, serverauth.ErrInvalidCredential), errors.Is(err, serverauth.ErrExpiredCredential):
 		writeError(w, http.StatusUnprocessableEntity, "Invalid request")
 	case errors.Is(err, serverauth.ErrDisabledAccount), errors.Is(err, serverauth.ErrRevokedCredential):
 		writeError(w, http.StatusForbidden, "Forbidden")
@@ -598,7 +617,7 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 }
 
 func safeReturnTo(value string) bool {
-	return strings.HasPrefix(value, "/") && !strings.HasPrefix(value, "//") && !strings.ContainsAny(value, "\r\n")
+	return strings.HasPrefix(value, "/") && !strings.HasPrefix(value, "//") && !strings.ContainsAny(value, "\\\r\n\t")
 }
 
 func remoteIP(value string) string {

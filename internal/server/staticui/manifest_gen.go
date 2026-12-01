@@ -4,7 +4,7 @@ package staticui
 
 func init() {
 	manifest = map[string]Asset{
-		".vite/manifest.json":                             {ContentType: "application/json", SHA256: "437d5a5d0c599dd80f0706c41b384f79c0ab17cbc2d853de109177649d8493a4", Immutable: false},
+		".vite/manifest.json":                             {ContentType: "application/json", SHA256: "4e879c26d9dd5deba9e9afd2c9fa7f9ed884b9910060c63f911e060ed054892b", Immutable: false},
 		"assets/abnfDiagram-VRR7QNED-BqmZpAB8.js":         {ContentType: "text/javascript; charset=utf-8", SHA256: "ed767cab7eb8d86df302da56bb148630b6a3d1d3b8d949c87f59fa84d1c8356b", Immutable: true},
 		"assets/arc-BjSQqbzd.js":                          {ContentType: "text/javascript; charset=utf-8", SHA256: "1a6f1860f0fef16eb6c08e7c3b9b29c054a91f2b22be3c146a72863ad8b14a42", Immutable: true},
 		"assets/architecture-TIHT7OUA-BWqzHezU.js":        {ContentType: "text/javascript; charset=utf-8", SHA256: "c97ab3b4e90eff4478f5ca8f6c6b9a9e2e81561edeee171098bb8f5e715e69e3", Immutable: true},
@@ -87,8 +87,8 @@ func init() {
 		"assets/gitGraph-TEB2WS4Q-Do0SQOtM.js":            {ContentType: "text/javascript; charset=utf-8", SHA256: "0d6bbca1c27356875240d4aa4b315659d8bc3e007871ce4e416467102a92c348", Immutable: true},
 		"assets/gitGraphDiagram-IHSO6WYX-B-rRBdEd.js":     {ContentType: "text/javascript; charset=utf-8", SHA256: "b99eab114b18878f98b7d3b5c3524b14a037cdc1314136c9b6b77a65e863be50", Immutable: true},
 		"assets/graphlib-DS17s2tU.js":                     {ContentType: "text/javascript; charset=utf-8", SHA256: "6afce81d54f184820fad5ed0c9fa2dc42acc6e0cd0fd8fbcb0568dafc2cc7ab7", Immutable: true},
-		"assets/index-CtagW9Zh.js":                        {ContentType: "text/javascript; charset=utf-8", SHA256: "68baa66398d7a031e223d956aaa9f2fedeb21695a5777db6cb580b099c315bc6", Immutable: true},
-		"assets/index-DcLoOw8-.css":                       {ContentType: "text/css; charset=utf-8", SHA256: "498ca384aabfd3ba279791683cf604e3ea685e08b8b503d78fd39c9edc0094c2", Immutable: true},
+		"assets/index-BA95eerf.js":                        {ContentType: "text/javascript; charset=utf-8", SHA256: "af2c6ddcc9ff01c927a93367a8d78a53254c2d2c1462b792151f9abc5266c808", Immutable: true},
+		"assets/index-DekayN6Y.css":                       {ContentType: "text/css; charset=utf-8", SHA256: "e2459013cec40ee8213b942f866e87702052c1c8109eb3d6d441a0aef00f0a79", Immutable: true},
 		"assets/info-DKCQHKI2-DIc7uC4I.js":                {ContentType: "text/javascript; charset=utf-8", SHA256: "40fd4df74f06b3b38bf9e4c0a2c5292c8989730b07b3b8b05631b5890a8aadf4", Immutable: true},
 		"assets/infoDiagram-FWYZ7A6U-CvJULMA0.js":         {ContentType: "text/javascript; charset=utf-8", SHA256: "df8aede743ad7a116d86cf7e6cfe36c7240a82cbf123208dadef4503f9e3a2a6", Immutable: true},
 		"assets/init-D6jRqBbL.js":                         {ContentType: "text/javascript; charset=utf-8", SHA256: "b222c9e0d3a621c44983344965c7a99464019dbbcf2492843c49c611f31b5091", Immutable: true},
@@ -157,6 +157,6 @@ func init() {
 		"assets/x-LYDCKlyz.js":                            {ContentType: "text/javascript; charset=utf-8", SHA256: "257e5481d282f9a2c4e9dece8c9fff60624fa27ef8233d689b8728f00f45caa9", Immutable: true},
 		"assets/xychartDiagram-FW5EYKEG-CT3BVkPO.js":      {ContentType: "text/javascript; charset=utf-8", SHA256: "72bc2f17e48b6d8df6d69561512fa4af95d792a4482a8f14417ebbea1e2ad8fc", Immutable: true},
 		"favicon.svg": {ContentType: "image/svg+xml", SHA256: "eb7ac46eb3c97babd15fefaa58f745f2d4d33e12483ec88a541f1bf051e56646", Immutable: false},
-		"index.html":  {ContentType: "text/html; charset=utf-8", SHA256: "060b208edf614b81f958f88e2694a085ba94c1c6a0ab588f8d30a093a097262d", Immutable: false},
+		"index.html":  {ContentType: "text/html; charset=utf-8", SHA256: "3806984b988c32cabf177a3d8165554aee838e58834d9ee3c17a3be4df53830d", Immutable: false},
 	}
 }
