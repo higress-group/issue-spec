@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -599,7 +600,7 @@ func TestUpsertTypedCommentEnforcesNewIssueScopedIDsAndPreservesLegacyUpdates(t 
 				return github.Comment{}, nil
 			},
 		}
-		_, _, _, err := upsertTypedComment(t.Context(), backend, "o/r", 41, "QUESTION", "QUESTION-001", legacyBody, false)
+		_, _, _, err := upsertTypedComment(t.Context(), backend, "o/r", 41, "QUESTION", "QUESTION-001", legacyBody, false, nil)
 		if !isNewTypedIDPolicyError(err) || !strings.Contains(err.Error(), "expected QUESTION-41<NNN> (e.g. QUESTION-41001)") {
 			t.Fatalf("upsertTypedComment() error = %v", err)
 		}
@@ -617,7 +618,7 @@ func TestUpsertTypedCommentEnforcesNewIssueScopedIDsAndPreservesLegacyUpdates(t 
 				return github.Comment{ID: 1, Body: body}, nil
 			},
 		}
-		action, _, _, err := upsertTypedComment(t.Context(), backend, "o/r", 41, "QUESTION", "QUESTION-001", legacyBody, true)
+		action, _, _, err := upsertTypedComment(t.Context(), backend, "o/r", 41, "QUESTION", "QUESTION-001", legacyBody, true, nil)
 		if err != nil || action != "created" || creates != 1 {
 			t.Fatalf("action=%q creates=%d err=%v", action, creates, err)
 		}
@@ -625,7 +626,7 @@ func TestUpsertTypedCommentEnforcesNewIssueScopedIDsAndPreservesLegacyUpdates(t 
 
 	t.Run("legacy bypass cannot change the type prefix", func(t *testing.T) {
 		backend := fakeGitHubBackend{}
-		_, _, _, err := upsertTypedComment(t.Context(), backend, "o/r", 41, "SPEC", "QUESTION-001", legacyBody, true)
+		_, _, _, err := upsertTypedComment(t.Context(), backend, "o/r", 41, "SPEC", "QUESTION-001", legacyBody, true, nil)
 		if err == nil || !strings.Contains(err.Error(), "invalid SPEC id QUESTION-001") {
 			t.Fatalf("upsertTypedComment() error = %v", err)
 		}
@@ -642,7 +643,7 @@ func TestUpsertTypedCommentEnforcesNewIssueScopedIDsAndPreservesLegacyUpdates(t 
 				return github.Comment{ID: id, Body: body}, nil
 			},
 		}
-		action, _, _, err := upsertTypedComment(t.Context(), backend, "o/r", 41, "QUESTION", "QUESTION-001", legacyBody, false)
+		action, _, _, err := upsertTypedComment(t.Context(), backend, "o/r", 41, "QUESTION", "QUESTION-001", legacyBody, false, nil)
 		if err != nil || action != "updated" || updates != 1 {
 			t.Fatalf("action=%q updates=%d err=%v", action, updates, err)
 		}
@@ -1367,6 +1368,75 @@ func TestCommentUpsertCoversIssueWritesOnlyTaskOwnedForwardLinks(t *testing.T) {
 	}
 	if rep := model.VerifyTraceability(arts); !rep.OK {
 		t.Fatalf("traceability must be OK after covers linking: %v", rep.Errors)
+	}
+}
+
+func TestCommentUpsertReconcilesReducedTaskCoverage(t *testing.T) {
+	const kept = "https://github.com/o/r/issues/100#issuecomment-501"
+	const stale = "https://api.github.com/repos/o/r/issues/comments/502"
+	const unrelated = "https://github.com/o/r/issues/99#issuecomment-503"
+	spec := generateCanonicalSpecBody(t)
+	specs := []github.Comment{
+		{ID: 501, HTMLURL: kept, Body: spec},
+		{ID: 502, HTMLURL: "https://github.com/o/r/issues/100#issuecomment-502", URL: stale, Body: strings.ReplaceAll(spec, "SPEC-001", "SPEC-002")},
+	}
+	addLinks := func(body string, urls ...string) string {
+		t.Helper()
+		for _, url := range urls {
+			updated, _, err := model.AddRelatedCommentLink(body, url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body = updated
+		}
+		return body
+	}
+	existing := addLinks(generateTaskBody(t, "TASK-5001", taskCoversInput(`"SPEC-001","SPEC-002"`)), kept, stale, unrelated)
+	for _, tc := range []struct {
+		name, covers string
+		want         []string
+	}{
+		{"one remaining", `"SPEC-001"`, []string{kept, unrelated}},
+		{"none remaining", "", []string{unrelated}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := generateTaskBody(t, "TASK-5001", taskCoversInput(tc.covers))
+			// An edited body may still carry a stale API alias in its own header.
+			path := writeTempInput(t, addLinks(input, stale))
+			var out, stderr bytes.Buffer
+			app := newApp(strings.NewReader(""), &out, &stderr)
+			app.selectGitHubBackend = ghSelection
+			writes := 0
+			app.newGitHubBackend = newFakeBackend(func(f *fakeGitHubBackend) {
+				f.listIssueComments = func(_ context.Context, _ string, issue int) ([]github.Comment, error) {
+					if issue == 100 {
+						return specs, nil
+					}
+					return []github.Comment{{ID: 9, Body: existing}}, nil
+				}
+				f.updateComment = func(_ context.Context, _ string, id int64, body string) (github.Comment, error) {
+					writes++
+					if id != 9 || body != addLinks(input, tc.want...) {
+						t.Fatalf("unexpected write to comment %d: %s", id, body)
+					}
+					return github.Comment{ID: id, Body: body}, nil
+				}
+			})
+			code := app.runCommentUpsert(t.Context(), []string{"--repo", "o/r", "--issue", "5", "--type", "TASK", "--id", "TASK-5001", "--body-file", path, "--covers-issue", "100", "--json"})
+			if code != 0 || writes != 1 {
+				t.Fatalf("exit=%d writes=%d stderr=%s", code, writes, stderr.String())
+			}
+			var result struct {
+				Dropped []string `json:"dropped_related_comments"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			expected := droppedRelatedLinks([]string{kept, stale, unrelated}, tc.want)
+			if !slices.Equal(result.Dropped, expected) {
+				t.Fatalf("dropped %v, want %v", result.Dropped, expected)
+			}
+		})
 	}
 }
 

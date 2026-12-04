@@ -524,7 +524,7 @@ func (a *app) runCommentUpsert(ctx context.Context, args []string) int {
 	status := fs.String("status", "draft", "typed comment status")
 	scope := fs.String("scope", "N/A", "typed comment scope")
 	allowNoncanonical := fs.Bool("allow-noncanonical", false, "write-time migration bypass for noncanonical SPEC/TASK/PROCESS bodies; does not create durable approval")
-	coversIssue := fs.String("covers-issue", "", "for a TASK, the issue holding the SPEC comments named in ### Covers; resolves canonical TASK-owned forward links")
+	coversIssue := fs.String("covers-issue", "", "for a TASK, the issue holding the SPEC comments named in ### Covers; synchronizes TASK-owned coverage links to SPECs on that issue")
 	jsonOut := fs.Bool("json", false, "write JSON output")
 	if ok, code := a.parseFlagSet(fs, args); !ok {
 		return code
@@ -606,6 +606,7 @@ func (a *app) runCommentUpsert(ctx context.Context, args []string) int {
 	// A TASK is the sole writer of its SPEC coverage edge. Resolve the complete
 	// target set before writing the TASK, but never fan reverse edges out across
 	// SPEC comments.
+	var obsoleteCoverage map[string]bool
 	if strings.TrimSpace(*coversIssue) != "" {
 		coversIssueNumber, err := parseIssueFlag(*coversIssue, "covers-issue")
 		if err != nil {
@@ -623,6 +624,7 @@ func (a *app) runCommentUpsert(ctx context.Context, args []string) int {
 				len(covers), relationships.DefaultMutationTargetLimit)
 			return 1
 		}
+		coveredIDs := make(map[string]bool, len(covers))
 		urls := make([]string, 0, len(covers))
 		for _, specID := range covers {
 			artifact, _, err := findArtifactByIDIn(coversComments, coversIssueNumber, specID)
@@ -636,7 +638,22 @@ func (a *app) runCommentUpsert(ctx context.Context, args []string) int {
 					specID, coversIssueNumber, artifact.Comment.Type)
 				return 1
 			}
+			coveredIDs[specID] = true
 			urls = append(urls, artifact.URL)
+		}
+		obsoleteCoverage = make(map[string]bool)
+		for _, candidate := range coversComments {
+			spec := model.ParseTypedComment(candidate.Body)
+			if spec.Type == "SPEC" && spec.ID != "" && len(spec.Errors) == 0 && !coveredIDs[spec.ID] {
+				for _, url := range model.ArtifactProviderURLs(model.Artifact{URL: candidate.HTMLURL, APIURL: candidate.URL}) {
+					obsoleteCoverage[url] = true
+				}
+			}
+		}
+		body, err = model.RemoveRelatedCommentLinks(body, obsoleteCoverage)
+		if err != nil {
+			a.errorf("reconcile TASK coverage: %v\n", err)
+			return 1
 		}
 		for index, targetURL := range urls {
 			merged, _, err := model.AddRelatedCommentLink(body, targetURL)
@@ -681,7 +698,7 @@ func (a *app) runCommentUpsert(ctx context.Context, args []string) int {
 		}
 	}
 
-	action, comment, dropped, err := upsertTypedComment(ctx, client, repo, issueNumber, *commentType, *id, body, *allowLegacyID)
+	action, comment, dropped, err := upsertTypedComment(ctx, client, repo, issueNumber, *commentType, *id, body, *allowLegacyID, obsoleteCoverage)
 	if err != nil {
 		a.errorf("upsert comment: %v\n", err)
 		if isNewTypedIDPolicyError(err) {
