@@ -87,7 +87,7 @@ export function AuthenticatedShell() {
       <NavLink to="/" end><Boxes /><span>{t("navigation.repositories")}</span></NavLink>
       <NavLink to="/settings/account"><Avatar login={context.user.login} displayName={context.user.display_name} src={context.user.avatar_url} size={24} /><span>{t("navigation.account")}</span></NavLink>
     </nav>
-    <ProfileOnboardingDialog enabled={Boolean(features?.email_notifications)} />
+    <ProfileOnboardingDialog enabled={Boolean(features?.email_notifications) && location.pathname !== "/settings/login-methods"} />
   </div>;
 }
 

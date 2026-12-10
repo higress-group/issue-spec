@@ -235,6 +235,23 @@ p { line-height: 1.65; color: var(--muted); }
 .public-narrow { width: min(100%, 680px); margin: 2rem auto; }
 .bootstrap-card { padding: clamp(1.25rem, 4vw, 2.5rem); box-shadow: var(--shadow); }
 .profile-line { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .8rem; }
+.account-login-methods { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 1rem; border-color: color-mix(in srgb, var(--teal) 32%, var(--line)); }
+.login-methods-icon { display: grid; place-items: center; width: 2.85rem; height: 2.85rem; border-radius: 11px; background: var(--teal-soft); color: var(--teal); }
+.account-login-methods h2 { margin: 0 0 .25rem; }
+.account-login-methods p { margin: 0; font-size: .875rem; overflow-wrap: anywhere; }
+.account-login-methods .button { min-height: 44px; }
+.bound-methods { list-style: none; margin: 0; padding: 0; }
+.bound-methods li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .85rem 0; border-top: 1px solid var(--line); }
+.bound-methods li:last-child { padding-bottom: .25rem; }
+.bound-methods li > div { display: grid; gap: .15rem; min-width: 0; overflow-wrap: anywhere; }
+.bound-methods li span, .bound-methods li small { color: var(--muted); }
+.bound-methods .button { flex: none; min-height: 44px; }
+.method-identifier { margin-bottom: 1rem; font-size: .85rem; color: var(--muted); overflow-wrap: anywhere; }
+.method-identifier summary { width: fit-content; cursor: pointer; }
+@media (max-width: 540px) {
+  .account-login-methods { grid-template-columns: auto minmax(0, 1fr); }
+  .account-login-methods .button { grid-column: 1 / -1; }
+}
 .avatar { display: grid; place-items: center; width: 2.8rem; height: 2.8rem; border-radius: 50%; background: var(--purple-soft); color: var(--purple); font-weight: 800; }
 .user-avatar { --avatar-size: 44px; position: relative; display: inline-grid; flex: 0 0 var(--avatar-size); width: var(--avatar-size); height: var(--avatar-size); place-items: center; overflow: hidden; border: 1px solid color-mix(in srgb, var(--purple) 22%, transparent); border-radius: 50%; background: linear-gradient(145deg, #f1e9fb, var(--purple-soft)); color: var(--purple); font-size: calc(var(--avatar-size) * .32); font-weight: 850; letter-spacing: .02em; line-height: 1; }
 .user-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }

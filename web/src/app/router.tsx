@@ -3,6 +3,7 @@ import { AuthenticatedShell, PublicShell } from "./shell";
 import { featureRoutes } from "./feature-contributions";
 import { AdminPage, DashboardPage } from "../admin/dashboard-page";
 import { ServiceAccountsPage, ManagedTokensPage } from "../admin/service-accounts-page";
+import { AccountConnectionPage, LoginMethodsPage } from "../auth/login-methods";
 import { LoginPage } from "../auth/login-page";
 import { AuthCompletePage } from "../auth/auth-complete-page";
 import { BootstrapPage } from "../auth/bootstrap-page";
@@ -23,6 +24,7 @@ export const router = createBrowserRouter([
     element: <PublicShell />,
     children: [
       { path: "/login", element: <LoginPage /> },
+      { path: "/auth/connect", element: <AccountConnectionPage /> },
       { path: "/auth/complete", element: <AuthCompletePage /> },
       { path: "/bootstrap", element: <BootstrapPage /> },
     ],
@@ -34,6 +36,7 @@ export const router = createBrowserRouter([
     children: [
       { index: true, element: <DashboardPage /> },
       { path: "settings/account", element: <AccountPage /> },
+      { path: "settings/login-methods", element: <LoginMethodsPage /> },
       { path: "settings/tokens", element: <TokensPage /> },
       { path: "verify-email", element: <VerifyEmailPage /> },
       { path: "users/:login", element: <ProfilePage /> },

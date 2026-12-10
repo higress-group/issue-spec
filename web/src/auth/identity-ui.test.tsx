@@ -8,11 +8,92 @@ import { AdminPage } from "../admin/dashboard-page";
 import { renderApp } from "../../tests/render";
 import { fixtureContext, fixtureMeta, server } from "../../tests/server";
 import { AccountPage } from "./account-page";
+import { AccountConnectionPage, LoginMethodsLink, LoginMethodsPage } from "./login-methods";
 import { AuthCompletePage } from "./auth-complete-page";
 import { ProfileOnboardingDialog } from "./profile-onboarding-dialog";
 import { VerifyEmailPage } from "./verify-email-page";
 
 describe("identity and trusted transport UI", () => {
+  it("only offers login method management with multiple configured providers", async () => {
+    let providers = [{ name: "enterprise", kind: "oidc" }];
+    server.use(http.get("http://localhost/api/v1/auth/providers", () => HttpResponse.json({ providers })));
+    const { client } = renderApp(<LoginMethodsLink />);
+    await waitFor(() => expect(client.getQueryState(["providers"])?.status).toBe("success"));
+    expect(screen.queryByRole("link", { name: "Login methods" })).toBeNull();
+    providers = [...providers, { name: "code", kind: "github-oauth" }];
+    await client.invalidateQueries({ queryKey: ["providers"] });
+    expect(await screen.findByRole("link", { name: "Login methods" })).toHaveAttribute("href", "/settings/login-methods");
+  });
+
+  it("puts the multi-provider management entry first and shows only linked providers", async () => {
+    let providers = [{ name: "Code", kind: "github-oauth" }];
+    server.use(
+      http.get("http://localhost/api/v1/auth/providers", () => HttpResponse.json({ providers })),
+      http.get("http://localhost/api/v1/login-methods", () => HttpResponse.json({ login: "alice", methods: [{ id: "a", provider: "Code", subject: "123" }] })),
+    );
+    const { client } = renderApp(<Routes><Route path="/settings/account" element={<AccountPage />} /><Route path="/settings/login-methods" element={<h1>Manage account connections</h1>} /></Routes>, "/settings/account");
+    await waitFor(() => expect(client.getQueryState(["providers"])?.status).toBe("success"));
+    expect(screen.queryByRole("region", { name: "Login methods" })).toBeNull();
+
+    providers = [...providers, { name: "Enterprise", kind: "oidc" }];
+    await client.invalidateQueries({ queryKey: ["providers"] });
+    const card = await screen.findByRole("region", { name: "Login methods" });
+    expect(card.previousElementSibling?.tagName).toBe("HEADER");
+    expect(await screen.findByText("Linked to this account: Code")).toBeVisible();
+    await userEvent.setup().click(screen.getByRole("link", { name: "Manage login methods" }));
+    expect(screen.getByRole("heading", { name: "Manage account connections" })).toBeVisible();
+  });
+
+  it("shows provider account labels in the list and distinguishes missing or duplicate names", async () => {
+    const methods = [
+      { id: "a", provider: "code", subject: "481", account: "@octo" },
+      { id: "b", provider: "directory", subject: "291", account: "Alex" },
+      { id: "c", provider: "directory", subject: "293", account: "Alex" },
+      { id: "d", provider: "legacy", subject: "389" },
+    ];
+    server.use(
+      http.get("http://localhost/api/v1/auth/providers", () => HttpResponse.json({ providers: [{ name: "code", kind: "github-oauth" }, { name: "directory", kind: "oidc" }] })),
+      http.get("http://localhost/api/v1/login-methods", () => HttpResponse.json({ login: "canonical", methods })),
+    );
+    renderApp(<LoginMethodsPage />, "/settings/login-methods");
+    expect(await screen.findByRole("button", { name: "Remove code · @octo" })).toBeVisible();
+    expect(screen.queryByText(/481/)).toBeNull();
+    expect(screen.getByText("Account ID 291")).toBeVisible();
+    expect(screen.getByText("Account ID 293")).toBeVisible();
+    expect(screen.getByText("Account ID 389")).toBeVisible();
+  });
+
+  it("uses the account name to confirm removal and keeps the provider ID available on demand", async () => {
+    server.use(http.get("http://localhost/api/v1/account-connection", () => HttpResponse.json({
+      stage: "confirm", mode: "unlink", view: "view", revision: 2, source: {}, login: "canonical", providers: [],
+      target: { name: "code", account: "@octo", subject: "481" },
+      remove: { id: "d", provider: "directory", account: "Alex", subject: "291" },
+    })));
+    renderApp(<AccountConnectionPage />, "/auth/connect");
+    expect(await screen.findByText(/Remove directory · Alex from @canonical/)).toBeVisible();
+    const details = screen.getByText("View account ID").closest("details");
+    expect(details).not.toHaveAttribute("open");
+    await userEvent.setup().click(screen.getByText("View account ID"));
+    expect(details).toHaveAttribute("open");
+    expect(details).toHaveTextContent("291");
+  });
+
+  it("offers account creation only at first sign-in and identifies the destination before consent", async () => {
+    let stage = "choose";
+    server.use(http.get("http://localhost/api/v1/account-connection", () => HttpResponse.json({
+      stage, mode: "link", view: "view", revision: 1, source: { name: "enterprise", account: "subject" },
+      target: { name: "code", account: "alice" }, login: "maintainer", providers: ["code"],
+    })));
+    const { client } = renderApp(<AccountConnectionPage />, "/auth/connect");
+    expect(await screen.findByRole("button", { name: "Create a new account" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Link an existing account using code" })).toBeVisible();
+    stage = "confirm";
+    await client.invalidateQueries({ queryKey: ["account-connection"] });
+    expect(await screen.findByText(/Add enterprise · subject to @maintainer/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Create a new account" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeVisible();
+  });
+
   it("shows trusted HTTP posture clearly to authenticated administrators", async () => {
     server.use(http.get("http://localhost/api/v1/meta", () => HttpResponse.json({ ...fixtureMeta,
       api_url: "http://10.0.0.8/api/v3", web_url: "http://issues.internal", transport_posture: "trusted-internal-http",
