@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -166,6 +167,36 @@ func TypedSectionList(body, heading string) []string {
 		values = append(values, value)
 	}
 	return values
+}
+
+// RemoveRelatedCommentLinks removes the specified normalized URLs only from the
+// canonical Related Comments header. The rest of the supplied body is preserved.
+func RemoveRelatedCommentLinks(body string, remove map[string]bool) (string, error) {
+	if len(remove) == 0 {
+		return body, nil
+	}
+	if !slices.ContainsFunc(RelatedCommentURLs(ParseTypedComment(body)), func(url string) bool {
+		return remove[NormalizeURL(url)]
+	}) {
+		return body, nil
+	}
+	header, err := parseTypedHeaderRelationships(body)
+	if err != nil {
+		return "", err
+	}
+	related, ok := header.byName["Related Comments"]
+	if !ok {
+		return "", errors.New("typed comment is missing Related Comments header")
+	}
+	kept := slices.DeleteFunc(related.values, func(url string) bool {
+		return remove[NormalizeURL(url)]
+	})
+	value := strings.Join(kept, ", ")
+	if len(kept) == 0 {
+		value = "N/A"
+	}
+	header.lines[related.index] = "- Related Comments: " + value
+	return strings.Join(header.lines, "\n"), nil
 }
 
 func AddRelatedCommentLink(body, url string) (string, bool, error) {

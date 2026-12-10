@@ -622,13 +622,9 @@ func isNewTypedIDPolicyError(err error) bool {
 	return errors.As(err, &target)
 }
 
-// upsertTypedComment creates or updates a typed comment. On update it preserves
-// every Related Comments link already on the existing comment by merging them into
-// the regenerated body (idempotent via AddRelatedCommentLink), so a content-only
-// regenerate never silently drops traceability links. The returned slice lists any
-// links that were on the existing comment but are still absent from the written
-// body; callers surface it as a link-drop warning.
-func upsertTypedComment(ctx context.Context, client github.Operations, repo string, issueNumber int, commentType, id, body string, allowLegacyID bool) (string, github.Comment, []string, error) {
+// upsertTypedComment preserves existing related links except those excluded by
+// the caller's scoped coverage reconciliation. It reports removed links.
+func upsertTypedComment(ctx context.Context, client github.Operations, repo string, issueNumber int, commentType, id, body string, allowLegacyID bool, obsoleteCoverage map[string]bool) (string, github.Comment, []string, error) {
 	if err := model.ValidateTypedIdentity(commentType, id); err != nil {
 		return "", github.Comment{}, nil, err
 	}
@@ -642,6 +638,9 @@ func upsertTypedComment(ctx context.Context, client github.Operations, repo stri
 			existing := model.RelatedCommentURLs(tc)
 			merged := body
 			for _, url := range existing {
+				if obsoleteCoverage[model.NormalizeURL(url)] {
+					continue
+				}
 				next, _, addErr := model.AddRelatedCommentLink(merged, url)
 				if addErr != nil {
 					continue
